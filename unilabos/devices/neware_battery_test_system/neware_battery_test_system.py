@@ -941,26 +941,69 @@ class NewareBatteryTestSystem:
         except Exception:
             return False
     
-    def _compute_values(self, row):
+    def _parse_fraction(self, value) -> float:
+        """解析质量分数，兼容小数 0.9 和百分数字符串 90%"""
+        if isinstance(value, str):
+            text = value.strip()
+            if text.endswith('%'):
+                return float(text.rstrip('%')) / 100.0
+            return float(text)
+        return float(value)
+
+    def _missing_calc_columns(self, df, row, key: str) -> list:
+        """返回当前行计算 act_mass/Cap_mAh 时缺失或为空的列。仅 LCA_TWO_CYCLE 需要补锂剂列。"""
+        cols = ['pole_weight', '集流体质量', '活性物质含量', '克容量mah/g']
+        missing = [
+            c for c in cols
+            if c not in df.columns or self._is_csv_value_empty(row[c])
+        ]
+        if key != 'LCA_TWO_CYCLE':
+            return missing
+        if (
+            '补锂剂活性物质含量' not in df.columns
+            or self._is_csv_value_empty(row['补锂剂活性物质含量'])
+        ):
+            missing.append('补锂剂活性物质含量')
+        has_blj_sc = (
+            '补锂剂克容量' in df.columns and not self._is_csv_value_empty(row['补锂剂克容量'])
+        ) or (
+            '补锂剂克容量mah/g' in df.columns and not self._is_csv_value_empty(row['补锂剂克容量mah/g'])
+        )
+        if not has_blj_sc:
+            missing.append('补锂剂克容量')
+        return missing
+
+    def _compute_values(self, row, key: str = ""):
         """
         计算活性物质质量和容量
-        
+
         Args:
             row: DataFrame行数据
-            
+            key: 规范化后的电池体系。LCA_JYXNNCM811_CYCLE 按极片净重折半；
+                 LCA_TWO_CYCLE 叠加补锂剂活性物质含量与克容量。
+
         Returns:
             tuple: (活性物质质量mg, 容量mAh)
         """
         pw = float(row['pole_weight'])
         cm = float(row['集流体质量'])
-        am = row['活性物质含量']
-        if isinstance(am, str) and am.endswith('%'):
-            amv = float(am.rstrip('%')) / 100.0
-        else:
-            amv = float(am)
-        act_mass = (pw - cm) * amv
+        amv = self._parse_fraction(row['活性物质含量'])
         sc = float(row['克容量mah/g'])
-        cap = act_mass * sc / 1000.0
+        net_mass = pw - cm
+        if key == 'LCA_JYXNNCM811_CYCLE':
+            act_mass = net_mass / 2.0 * amv
+            cap = act_mass * sc / 1000.0
+        elif key == 'LCA_TWO_CYCLE':
+            blj_amv = self._parse_fraction(row['补锂剂活性物质含量'])
+            if '补锂剂克容量' in row.index and not self._is_csv_value_empty(row['补锂剂克容量']):
+                blj_sc = float(row['补锂剂克容量'])
+            else:
+                blj_sc = float(row['补锂剂克容量mah/g'])
+            act_mass = net_mass * (amv + blj_amv)
+            cap = (net_mass * amv * sc + net_mass * blj_amv * blj_sc) / 1000.0
+        else:
+            act_mass = net_mass * amv
+            cap = act_mass * sc / 1000.0
         return round(act_mass, 2), round(cap, 3)
     
     def _get_xml_builder(self, gen_mod, key: str):
@@ -993,6 +1036,10 @@ class NewareBatteryTestSystem:
             'HC_GR': 'xml_HC_Gr',
             'SLG_NCM811': 'xml_SLG_NCM811',
             'WFJ_NCM811': 'xml_model_ncm811',
+            'LCA': 'xml_lca',
+            'LCA_CYCLE': 'xml_lca_cycle',
+            'LCA_JYXNNCM811_CYCLE': 'xml_lca_jyxnncm811_cycle',
+            'LCA_TWO_CYCLE': 'xml_lca_two_cycle',
         }
         if key not in fmap:
             raise ValueError(f"未定义电池体系映射: {key}，可选体系: {sorted(fmap.keys())}")
@@ -1087,11 +1134,7 @@ class NewareBatteryTestSystem:
                     if builder_required_args == 0:
                         xml_content = builder()
                     elif builder_required_args == 2:
-                        calc_cols = ['pole_weight', '集流体质量', '活性物质含量', '克容量mah/g']
-                        missing_calc = [
-                            c for c in calc_cols
-                            if c not in df.columns or self._is_csv_value_empty(row[c])
-                        ]
+                        missing_calc = self._missing_calc_columns(df, row, key)
                         if missing_calc:
                             error_msg = (
                                 f"电池体系 {key} 需要 act_mass/Cap_mAh，以下列缺失或为空: {missing_calc}, "
@@ -1102,7 +1145,7 @@ class NewareBatteryTestSystem:
                             results.append(f"行{idx+1} 失败: {error_msg}")
                             continue
 
-                        act_mass, cap_mAh = self._compute_values(row)
+                        act_mass, cap_mAh = self._compute_values(row, key)
                         if cap_mAh < 0:
                             error_msg = (
                                 f"容量为负数: Battery_Code={coin_id}, "
@@ -1254,11 +1297,7 @@ class NewareBatteryTestSystem:
                     if builder_required_args == 0:
                         xml_content = builder()
                     elif builder_required_args == 2:
-                        calc_cols = ['pole_weight', '集流体质量', '活性物质含量', '克容量mah/g']
-                        missing_calc = [
-                            c for c in calc_cols
-                            if c not in df.columns or self._is_csv_value_empty(row[c])
-                        ]
+                        missing_calc = self._missing_calc_columns(df, row, key)
                         if missing_calc:
                             error_msg = (
                                 f"电池体系 {key} 需要 act_mass/Cap_mAh，以下列缺失或为空: {missing_calc}, "
@@ -1269,7 +1308,7 @@ class NewareBatteryTestSystem:
                             results.append(f"行{idx+1} 失败: {error_msg}")
                             continue
 
-                        act_mass, cap_mAh = self._compute_values(row)
+                        act_mass, cap_mAh = self._compute_values(row, key)
                         if cap_mAh < 0:
                             error_msg = (
                                 f"容量为负数: Battery_Code={coin_id}, "

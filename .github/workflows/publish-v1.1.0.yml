@@ -1,0 +1,65 @@
+name: Publish v1.1.0
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-v1.1.0.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'deepmodeling/Uni-Lab-OS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the approved release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TARGET: e93e39572d1bd4f17afa86505eb58d939ff07eb9
+          NOTES_SHA256: 19acb342c961471822746c9c6737b00ecd61bc00046c9580792b85943a1960fe
+        run: |
+          set -euo pipefail
+
+          notes="$RUNNER_TEMP/release-notes-v1.1.0.md"
+          gh api "repos/$GH_REPO/contents/.github/release-notes/v1.1.0.md?ref=$GITHUB_SHA" --jq .content | base64 --decode > "$notes"
+          printf '%s  %s\n' "$NOTES_SHA256" "$notes" | sha256sum --check --status || {
+            echo '::error::Release notes differ from the approved document.'
+            exit 1
+          }
+          title=$(head -n 1 "$notes")
+          if [[ "$title" != '# '* ]]; then
+            echo '::error::Release notes must begin with their title.'
+            exit 1
+          fi
+          title="${title#\# }"
+
+          if gh api "repos/$GH_REPO/releases/tags/v1.1.0" --silent 2> "$RUNNER_TEMP/release-error"; then
+            echo '::error::The release already exists; no changes were made.'
+            exit 1
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2
+            exit 1
+          fi
+
+          ref="repos/$GH_REPO/git/ref/tags/v1.1.0"
+          if ! gh api "$ref" > "$RUNNER_TEMP/tag.json" 2> "$RUNNER_TEMP/tag-error"; then
+            if ! grep -q 'HTTP 404' "$RUNNER_TEMP/tag-error"; then
+              cat "$RUNNER_TEMP/tag-error" >&2
+              exit 1
+            fi
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref=refs/tags/v1.1.0 -f "sha=$RELEASE_TARGET" > "$RUNNER_TEMP/tag.json"
+          fi
+          if [[ $(jq -r '.object.type' "$RUNNER_TEMP/tag.json") != 'commit' || \
+                $(jq -r '.object.sha' "$RUNNER_TEMP/tag.json") != "$RELEASE_TARGET" ]]; then
+            echo '::error::The v1.1.0 tag does not point directly to the approved commit; refusing to move it.'
+            exit 1
+          fi
+
+          gh release create v1.1.0 --repo "$GH_REPO" --verify-tag --latest \
+            --title "$title" --notes-file "$notes"

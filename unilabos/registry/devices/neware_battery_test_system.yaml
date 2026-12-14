@@ -316,6 +316,46 @@ neware_battery_test_system:
           title: submit_from_csv_export_excel参数
           type: object
         type: UniLabJsonCommand
+      stop_channel_action:
+        feedback: {}
+        goal:
+          devid: int
+          subdevid: int
+          chlid: int
+        goal_default:
+          devid: null
+          subdevid: null
+          chlid: null
+        handles: {}
+        placeholder_keys: {}
+        result: {}
+        schema:
+          description: 停止指定新威测试通道
+          properties:
+            feedback: {}
+            goal:
+              properties:
+                devid:
+                  description: 设备号
+                  type: integer
+                subdevid:
+                  description: 排号（单元号）
+                  type: integer
+                chlid:
+                  description: 通道号
+                  type: integer
+              required:
+              - devid
+              - subdevid
+              - chlid
+              type: object
+            result:
+              type: object
+          required:
+          - goal
+          title: stop_channel_action参数
+          type: object
+        type: UniLabJsonCommand
       test_connection_action:
         feedback: {}
         goal: {}

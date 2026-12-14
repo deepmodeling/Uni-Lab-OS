@@ -1573,6 +1573,43 @@ class NewareBatteryTestSystem:
                 self._ros_node.lab_logger().error(error_msg)
             return {"return_info": error_msg, "success": False}
 
+    def stop_channel_action(self, devid: int, subdevid: int, chlid: int) -> dict:
+        """
+        停止指定测试通道（设备动作）
+
+        按 BTSAPI 2.1.5 发送 stop 命令。响应中对应通道为 ok 视为成功，false 视为未停止。
+
+        Args:
+            devid: 设备号
+            subdevid: 排号（单元号）
+            chlid: 通道号
+        """
+        try:
+            from .neware_driver import stop_channel
+
+            resp = stop_channel(
+                ip=self.ip,
+                port=int(self.port),
+                devid=int(devid),
+                subdevid=int(subdevid),
+                chlid=int(chlid),
+                devtype=int(self.devtype),
+            )
+            stopped = f'chlid="{int(chlid)}">ok<' in resp.replace(" ", "")
+            msg = (
+                f"通道 {int(devid)}-{int(subdevid)}-{int(chlid)} 已停止"
+                if stopped
+                else f"通道 {int(devid)}-{int(subdevid)}-{int(chlid)} 未停止: {resp}"
+            )
+            if self._ros_node:
+                (self._ros_node.lab_logger().info if stopped else self._ros_node.lab_logger().warning)(msg)
+            return {"return_info": msg, "success": stopped, "response": resp}
+        except Exception as e:
+            error_msg = f"停止通道失败: {str(e)}"
+            if self._ros_node:
+                self._ros_node.lab_logger().error(error_msg)
+            return {"return_info": error_msg, "success": False}
+
     def test_connection_action(self) -> dict:
         """
         测试TCP连接（设备动作）

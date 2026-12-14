@@ -40,6 +40,33 @@ def recv_until_marks(sock: socket.socket, timeout=60):
             return bytes(buf)
     return bytes(buf)
 
+def build_stop_command(devid, subdevid, chlid,
+                       ip_in_xml="127.0.0.1",
+                       devtype: int = 27) -> str:
+    """
+    构造单通道停止命令。协议 2.1.5：<stop ...>true</stop> 表示停止。
+    """
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<bts version="1.0">',
+        '  <cmd>stop</cmd>',
+        '  <list count="1">',
+        f'    <stop ip="{ip_in_xml}" devtype="{devtype}" devid="{devid}" subdevid="{subdevid}" chlid="{chlid}">true</stop>',
+        '  </list>',
+        '</bts>',
+    ]
+    return "\r\n".join(lines) + "\r\n#\r\n"
+
+def stop_channel(ip="127.0.0.1", port=502, devid=3, subdevid=2, chlid=1, devtype: int = 27):
+    """向 BTS 下发单通道停止命令，返回原始 XML 响应。"""
+    xml_cmd = build_stop_command(
+        devid=devid, subdevid=subdevid, chlid=chlid, ip_in_xml=ip, devtype=devtype
+    )
+    with socket.create_connection((ip, port), timeout=60) as s:
+        s.sendall(xml_cmd.encode("utf-8"))
+        data = recv_until_marks(s, timeout=60)
+    return data.decode("utf-8", errors="replace")
+
 def start_test(ip="127.0.0.1", port=502, devid=3, subdevid=2, chlid=1, CoinID="A001", recipe_path=f"D:\\HHM_test\\A001.xml", backup_dir=f"D:\\HHM_test\\backup", filetype:int=1):
     """
     filetype: 备份文件类型，0=NDA，1=Excel。默认 1。
